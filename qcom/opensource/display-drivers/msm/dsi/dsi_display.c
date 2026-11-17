@@ -4412,7 +4412,9 @@ static bool dsi_display_is_seamless_dfps_possible(
 		DSI_DEBUG("timing.h_front_porch differs %d %d\n",
 				cur->timing.h_front_porch,
 				tgt->timing.h_front_porch);
-		if (dfps_type != DSI_DFPS_IMMEDIATE_HFP)
+		if (dfps_type != DSI_DFPS_IMMEDIATE_HFP &&
+		    !dsi_panel_mi_has_dfps_hfp(display->panel,
+				tgt->timing.refresh_rate))
 			return false;
 	}
 
@@ -5026,6 +5028,10 @@ static int dsi_display_get_dfps_timing(struct dsi_display *display,
 			return -EINVAL;
 		}
 	}
+	if (dfps_caps.type == DSI_DFPS_IMMEDIATE_VFP &&
+	    dsi_panel_mi_override_dfps_timing(display->panel, adj_mode))
+		return 0;
+
 	/* TODO: Remove this direct reference to the dsi_ctrl */
 	timing = &per_ctrl_mode.timing;
 
@@ -7261,7 +7267,6 @@ int dsi_display_get_modes_helper(struct dsi_display *display,
 
 			dsi_display_get_dfps_timing(display, sub_mode,
 					curr_refresh_rate);
-			dsi_panel_mi_override_dfps_vfp(display->panel, sub_mode);
 
 			/* Avoid override for first sub mode in POMS enabled video mode usecase */
 			if ((i != start) && support_cmd_mode && support_video_mode)

@@ -488,7 +488,7 @@ void dsi_panel_set_touch_gesture(struct drm_panel *drm_panel, bool enabled)
 	WRITE_ONCE(panel->touch_gesture_enabled, enabled);
 }
 EXPORT_SYMBOL_GPL(dsi_panel_set_touch_gesture);
-static int dsi_panel_tx_cmds(struct dsi_panel *panel,
+int dsi_panel_tx_cmds(struct dsi_panel *panel,
 		struct dsi_panel_cmd_set *set, enum dsi_cmd_set_type type)
 {
 	int rc = 0, i = 0;
@@ -2141,9 +2141,9 @@ int dsi_panel_alloc_cmd_packets(struct dsi_panel_cmd_set *cmd,
 	return 0;
 }
 
-static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
-					enum dsi_cmd_set_type type,
-					struct dsi_parser_utils *utils)
+int dsi_panel_parse_cmd_set(struct dsi_panel_cmd_set *cmd,
+		const char *name, const char *state_name,
+		struct dsi_parser_utils *utils)
 {
 	int rc = 0;
 	u32 length = 0;
@@ -2151,15 +2151,15 @@ static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
 	const char *state;
 	u32 packet_count = 0;
 
-	data = utils->get_property(utils->data, cmd_set_prop_map[type],
+	data = utils->get_property(utils->data, name,
 			&length);
 	if (!data) {
-		DSI_DEBUG("%s commands not defined\n", cmd_set_prop_map[type]);
+		DSI_DEBUG("%s commands not defined\n", name);
 		rc = -ENOTSUPP;
 		goto error;
 	}
 
-	DSI_DEBUG("type=%d, name=%s, length=%d\n", type, cmd_set_prop_map[type], length);
+	DSI_DEBUG("name=%s, length=%d\n", name, length);
 
 	print_hex_dump_debug("", DUMP_PREFIX_NONE, 8, 1, data, length, false);
 
@@ -2168,7 +2168,7 @@ static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
 		DSI_ERR("commands failed, rc=%d\n", rc);
 		goto error;
 	}
-	DSI_DEBUG("[%s] packet-count=%d, %d\n", cmd_set_prop_map[type],
+	DSI_DEBUG("[%s] packet-count=%d, %d\n", name,
 		packet_count, length);
 
 	rc = dsi_panel_alloc_cmd_packets(cmd, packet_count);
@@ -2184,26 +2184,37 @@ static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
 		goto error_free_mem;
 	}
 
-	state = utils->get_property(utils->data, cmd_set_state_map[type], NULL);
+	state = utils->get_property(utils->data, state_name, NULL);
 	if (!state || !strcmp(state, "dsi_lp_mode")) {
 		cmd->state = DSI_CMD_SET_STATE_LP;
 	} else if (!strcmp(state, "dsi_hs_mode")) {
 		cmd->state = DSI_CMD_SET_STATE_HS;
 	} else {
 		DSI_ERR("[%s] command state unrecognized-%s\n",
-		       cmd_set_state_map[type], state);
+		       state_name, state);
+		rc = -EINVAL;
+		dsi_panel_destroy_cmd_packets(cmd);
 		goto error_free_mem;
 	}
 
-	dsi_panel_mi_parse_cmd_update(cmd, cmd_set_prop_map[type], utils);
+	dsi_panel_mi_parse_cmd_update(cmd, name, utils);
 
 	return rc;
 error_free_mem:
 	kfree(cmd->cmds);
 	cmd->cmds = NULL;
+	cmd->count = 0;
 error:
 	return rc;
 
+}
+
+static int dsi_panel_parse_cmd_sets_sub(struct dsi_panel_cmd_set *cmd,
+					enum dsi_cmd_set_type type,
+					struct dsi_parser_utils *utils)
+{
+	return dsi_panel_parse_cmd_set(cmd, cmd_set_prop_map[type],
+			cmd_set_state_map[type], utils);
 }
 
 static int dsi_panel_parse_cmd_sets(
@@ -3925,6 +3936,9 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 
 	dsi_panel_parse_dsc_rc_profile(panel);
 	dsi_panel_mi_parse(panel);
+	rc = dsi_panel_mi_parse_fps_cmds(panel);
+	if (rc)
+		goto error;
 
 	rc = dsi_panel_parse_hdr_config(panel);
 	if (rc)
@@ -3970,6 +3984,7 @@ struct dsi_panel *dsi_panel_get(struct device *parent,
 
 	return panel;
 error:
+	dsi_panel_mi_free_fps_cmds(panel);
 	kfree(panel->touch_power_info.vregs);
 	kfree(panel->power_info.vregs);
 	kfree(panel);
@@ -3980,6 +3995,7 @@ void dsi_panel_put(struct dsi_panel *panel)
 {
 	if (panel->touch_power_info.count)
 		unregister_reboot_notifier(&panel->touch_reboot);
+	dsi_panel_mi_free_fps_cmds(panel);
 	drm_panel_remove(&panel->drm_panel);
 
 	/* free resources allocated for ESD check */
@@ -5093,6 +5109,7 @@ int dsi_panel_post_enable(struct dsi_panel *panel)
 	}
 
 	dsi_panel_mi_read_batch(panel);
+	dsi_panel_mi_fps_commands(panel);
 	dsi_panel_mi_fps_gamma(panel);
 error:
 	mutex_unlock(&panel->panel_lock);

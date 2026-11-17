@@ -17,6 +17,11 @@ struct dsi_panel_cmd_set;
 struct dsi_parser_utils;
 struct dsi_display_mode;
 
+struct dsi_panel_mi_fps_cmd {
+	u32 fps;
+	struct dsi_panel_cmd_set commands;
+};
+
 enum dsi_panel_mi_doze {
 	DSI_PANEL_MI_DOZE_OFF,
 	DSI_PANEL_MI_DOZE_LBM,
@@ -82,6 +87,13 @@ struct dsi_panel_mi_esd_irq {
  * @underflow_black: Show black instead of blue on video mode underflows.
  * @dfps_vfp:     <fps vfp> pairs overriding the dynamic fps front porches.
  * @dfps_vfp_count: Number of u32 in @dfps_vfp.
+ * @dfps_hfp:     <fps hfp> pairs in full display coordinates.
+ * @dfps_hfp_count: Number of u32 in @dfps_hfp.
+ * @dfps_min_latch_delay_us: Minimum delay before disabling DSI timing double buffering.
+ * @fps_cmds:     Panel commands selected by the active video refresh rate.
+ * @fps_cmd_count: Number of entries in @fps_cmds.
+ * @fps_clear:    Optional command set for leaving the 60 Hz panel state.
+ * @fps_cmd_last_rate: Last rate successfully written to the panel.
  */
 struct dsi_panel_mi {
 	bool hbm_reg53;
@@ -139,8 +151,15 @@ struct dsi_panel_mi {
 	int vdc_update_count;
 
 	bool underflow_black;
-	u32 dfps_vfp[8];
+	u32 dfps_vfp[16];
 	int dfps_vfp_count;
+	u32 dfps_hfp[16];
+	int dfps_hfp_count;
+	u32 dfps_min_latch_delay_us;
+	struct dsi_panel_mi_fps_cmd *fps_cmds;
+	u32 fps_cmd_count;
+	struct dsi_panel_cmd_set fps_clear;
+	u32 fps_cmd_last_rate;
 };
 
 void dsi_panel_mi_parse(struct dsi_panel *panel);
@@ -175,11 +194,23 @@ void dsi_panel_mi_read_batch(struct dsi_panel *panel);
 
 void dsi_panel_mi_update_on_cmds(struct dsi_panel *panel);
 
+int dsi_panel_mi_parse_fps_cmds(struct dsi_panel *panel);
+
+void dsi_panel_mi_free_fps_cmds(struct dsi_panel *panel);
+
+bool dsi_panel_mi_has_fps_commands(struct dsi_panel *panel);
+
+void dsi_panel_mi_fps_commands(struct dsi_panel *panel);
+
+bool dsi_panel_mi_send_fps_clear(struct dsi_panel *panel);
+
 bool dsi_panel_mi_has_fps_gamma(struct dsi_panel *panel);
 
 void dsi_panel_mi_fps_gamma(struct dsi_panel *panel);
 
-void dsi_panel_mi_override_dfps_vfp(struct dsi_panel *panel,
+bool dsi_panel_mi_override_dfps_timing(struct dsi_panel *panel,
 		struct dsi_display_mode *mode);
+
+bool dsi_panel_mi_has_dfps_hfp(struct dsi_panel *panel, u32 fps);
 
 #endif /* _DSI_PANEL_MI_H_ */

@@ -5085,33 +5085,25 @@ static void _sde_encoder_vid_wait_for_active(struct sde_encoder_virt *sde_enc)
 	}
 }
 
-/* Xiaomi video mode panels need a gamma update matching the new refresh rate */
-static void _sde_encoder_mi_fps_gamma(struct sde_encoder_virt *sde_enc)
+static struct dsi_panel *_sde_encoder_mi_vrr_panel(struct sde_encoder_virt *sde_enc)
 {
 	struct drm_bridge *bridge;
 	struct dsi_bridge *c_bridge;
-	struct dsi_panel *panel;
 
 	if (sde_enc->disp_info.intf_type != DRM_MODE_CONNECTOR_DSI ||
 	    !sde_encoder_check_curr_mode(&sde_enc->base, MSM_DISPLAY_VIDEO_MODE))
-		return;
+		return NULL;
 
 	bridge = drm_bridge_chain_get_first_bridge(&sde_enc->base);
 	if (!bridge)
-		return;
+		return NULL;
 
 	c_bridge = container_of(bridge, struct dsi_bridge, base);
-	if (!c_bridge->display || !c_bridge->display->panel ||
+	if (!c_bridge->display ||
 	    !(c_bridge->dsi_mode.dsi_mode_flags & DSI_MODE_FLAG_VRR))
-		return;
+		return NULL;
 
-	panel = c_bridge->display->panel;
-	mutex_lock(&panel->panel_lock);
-	if (dsi_panel_mi_has_fps_gamma(panel)) {
-		_sde_encoder_vid_wait_for_active(sde_enc);
-		dsi_panel_mi_fps_gamma(panel);
-	}
-	mutex_unlock(&panel->panel_lock);
+	return c_bridge->display->panel;
 }
 
 void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
@@ -5119,6 +5111,8 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
 	struct sde_encoder_virt *sde_enc;
 	struct sde_encoder_phys *phys;
 	struct sde_kms *sde_kms;
+	struct dsi_panel *panel;
+	bool send_fps_commands = false;
 	unsigned int i;
 
 	if (!drm_enc) {
@@ -5151,7 +5145,21 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
 	}
 	if (sde_enc->cur_master)
 		_sde_encoder_update_retire_txq(sde_enc->cur_master, sde_kms);
-	_sde_encoder_mi_fps_gamma(sde_enc);
+
+	panel = _sde_encoder_mi_vrr_panel(sde_enc);
+	if (panel) {
+		mutex_lock(&panel->panel_lock);
+		send_fps_commands = dsi_panel_mi_has_fps_commands(panel);
+		if (send_fps_commands || dsi_panel_mi_has_fps_gamma(panel))
+			_sde_encoder_vid_wait_for_active(sde_enc);
+		if (send_fps_commands && dsi_panel_mi_send_fps_clear(panel)) {
+			sde_encoder_wait_for_event(drm_enc, MSM_ENC_VBLANK);
+			_sde_encoder_vid_wait_for_active(sde_enc);
+		}
+		dsi_panel_mi_fps_gamma(panel);
+		if (!send_fps_commands)
+			mutex_unlock(&panel->panel_lock);
+	}
 
 	/* All phys encs are ready to go, trigger the kickoff */
 	_sde_encoder_kickoff_phys(sde_enc, config_changed);
@@ -5161,6 +5169,11 @@ void sde_encoder_kickoff(struct drm_encoder *drm_enc, bool config_changed)
 		phys = sde_enc->phys_encs[i];
 		if (phys && phys->ops.handle_post_kickoff)
 			phys->ops.handle_post_kickoff(phys);
+	}
+
+	if (send_fps_commands) {
+		dsi_panel_mi_fps_commands(panel);
+		mutex_unlock(&panel->panel_lock);
 	}
 
 	if (sde_enc->autorefresh_solver_disable &&

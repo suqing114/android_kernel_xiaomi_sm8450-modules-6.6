@@ -262,6 +262,14 @@ void dsi_panel_mi_parse(struct dsi_panel *panel)
 	    utils->read_u32_array(utils->data, "mi,dfps-vfp", mi->dfps_vfp,
 			mi->dfps_vfp_count))
 		mi->dfps_vfp_count = 0;
+	mi->dfps_hfp_count = utils->count_u32_elems(utils->data, "mi,dfps-hfp");
+	if (mi->dfps_hfp_count <= 0 || mi->dfps_hfp_count % 2 ||
+	    mi->dfps_hfp_count > ARRAY_SIZE(mi->dfps_hfp) ||
+	    utils->read_u32_array(utils->data, "mi,dfps-hfp", mi->dfps_hfp,
+			mi->dfps_hfp_count))
+		mi->dfps_hfp_count = 0;
+	utils->read_u32(utils->data, "mi,dfps-min-latch-delay-us",
+			&mi->dfps_min_latch_delay_us);
 }
 
 void dsi_panel_mi_parse_cmd_update(struct dsi_panel_cmd_set *set,
@@ -435,6 +443,7 @@ void dsi_panel_mi_reset_state(struct dsi_panel *panel)
 	panel->mi.gamma_updated = false;
 	panel->mi.gamma_pending = false;
 	panel->mi.bl_on = false;
+	panel->mi.fps_cmd_last_rate = 0;
 	if (panel->cur_mode)
 		panel->mi.last_fps = panel->cur_mode->timing.refresh_rate;
 }
@@ -852,13 +861,171 @@ void dsi_panel_mi_fps_gamma(struct dsi_panel *panel)
 		DSI_ERR("[%s] failed to switch fps gamma\n", panel->name);
 }
 
-void dsi_panel_mi_override_dfps_vfp(struct dsi_panel *panel,
+static void dsi_panel_mi_free_fps_cmd_set(struct dsi_panel_cmd_set *set)
+{
+	dsi_panel_destroy_cmd_packets(set);
+	dsi_panel_dealloc_cmd_packets(set);
+	kfree(set->updates);
+	memset(set, 0, sizeof(*set));
+}
+
+void dsi_panel_mi_free_fps_cmds(struct dsi_panel *panel)
+{
+	struct dsi_panel_mi *mi = &panel->mi;
+	u32 i;
+
+	for (i = 0; i < mi->fps_cmd_count; i++)
+		dsi_panel_mi_free_fps_cmd_set(&mi->fps_cmds[i].commands);
+	dsi_panel_mi_free_fps_cmd_set(&mi->fps_clear);
+	kfree(mi->fps_cmds);
+	mi->fps_cmds = NULL;
+	mi->fps_cmd_count = 0;
+}
+
+int dsi_panel_mi_parse_fps_cmds(struct dsi_panel *panel)
+{
+	struct dsi_panel_mi *mi = &panel->mi;
+	struct dsi_dfps_capabilities *dfps = &panel->dfps_caps;
+	struct dsi_panel_cmd_set *set;
+	char name[64], state_name[72];
+	u32 i;
+	int rc;
+
+	if (!dfps->dfps_support)
+		return 0;
+
+	mi->fps_cmds = kcalloc(dfps->dfps_list_len, sizeof(*mi->fps_cmds),
+			GFP_KERNEL);
+	if (!mi->fps_cmds)
+		return -ENOMEM;
+	mi->fps_cmd_count = dfps->dfps_list_len;
+
+	for (i = 0; i < mi->fps_cmd_count; i++) {
+		mi->fps_cmds[i].fps = dfps->dfps_list[i];
+		set = &mi->fps_cmds[i].commands;
+		set->type = DSI_CMD_SET_TIMING_SWITCH;
+		snprintf(name, sizeof(name), "mi,mdss-dsi-fps-%u-command",
+				mi->fps_cmds[i].fps);
+		snprintf(state_name, sizeof(state_name), "%s-state", name);
+		rc = dsi_panel_parse_cmd_set(set, name, state_name, &panel->utils);
+		if (rc && rc != -ENOTSUPP) {
+			DSI_ERR("[%s] failed to parse %s, rc=%d\n", panel->name,
+					name, rc);
+			dsi_panel_mi_free_fps_cmds(panel);
+			return rc;
+		}
+	}
+
+	mi->fps_clear.type = DSI_CMD_SET_TIMING_SWITCH;
+	rc = dsi_panel_parse_cmd_set(&mi->fps_clear,
+			"mi,mdss-dsi-fps-clear-command",
+			"mi,mdss-dsi-fps-clear-command-state", &panel->utils);
+	if (rc && rc != -ENOTSUPP) {
+		DSI_ERR("[%s] failed to parse fps clear commands, rc=%d\n",
+				panel->name, rc);
+		dsi_panel_mi_free_fps_cmds(panel);
+		return rc;
+	}
+
+	return 0;
+}
+
+static struct dsi_panel_cmd_set *dsi_panel_mi_get_fps_commands(
+		struct dsi_panel *panel)
+{
+	struct dsi_panel_mi *mi = &panel->mi;
+	u32 i;
+
+	if (!panel->cur_mode)
+		return NULL;
+
+	for (i = 0; i < mi->fps_cmd_count; i++)
+		if (mi->fps_cmds[i].fps == panel->cur_mode->timing.refresh_rate &&
+		    mi->fps_cmds[i].commands.count)
+			return &mi->fps_cmds[i].commands;
+
+	return NULL;
+}
+
+bool dsi_panel_mi_has_fps_commands(struct dsi_panel *panel)
+{
+	return dsi_panel_mi_get_fps_commands(panel) != NULL;
+}
+
+/* Called with panel_lock held, before applying the new video timing. */
+bool dsi_panel_mi_send_fps_clear(struct dsi_panel *panel)
+{
+	struct dsi_panel_mi *mi = &panel->mi;
+	u32 rate = panel->cur_mode->timing.refresh_rate;
+	int rc;
+
+	if (!panel->panel_initialized || !mi->fps_clear.count ||
+	    mi->fps_cmd_last_rate != 60 || rate == 60 || rate == 120)
+		return false;
+
+	rc = dsi_panel_tx_cmds(panel, &mi->fps_clear, mi->fps_clear.type);
+	if (rc)
+		DSI_ERR("[%s] failed to clear 60 Hz state, rc=%d\n",
+				panel->name, rc);
+
+	return true;
+}
+
+/* Called with panel_lock held, once the new video timing is active. */
+void dsi_panel_mi_fps_commands(struct dsi_panel *panel)
+{
+	struct dsi_panel_cmd_set *set;
+	int rc;
+
+	if (!panel->panel_initialized)
+		return;
+
+	set = dsi_panel_mi_get_fps_commands(panel);
+	if (set) {
+		rc = dsi_panel_tx_cmds(panel, set, set->type);
+		if (rc)
+			DSI_ERR("[%s] failed to send %u Hz commands, rc=%d\n",
+					panel->name, panel->cur_mode->timing.refresh_rate, rc);
+		else
+			panel->mi.fps_cmd_last_rate = panel->cur_mode->timing.refresh_rate;
+	}
+}
+
+bool dsi_panel_mi_override_dfps_timing(struct dsi_panel *panel,
 		struct dsi_display_mode *mode)
+{
+	struct dsi_panel_mi *mi = &panel->mi;
+	bool found = false;
+	int i;
+
+	for (i = 0; i < mi->dfps_vfp_count; i += 2) {
+		if (mode->timing.refresh_rate == mi->dfps_vfp[i]) {
+			mode->timing.v_front_porch = mi->dfps_vfp[i + 1];
+			found = true;
+			break;
+		}
+	}
+	if (!found)
+		return false;
+
+	for (i = 0; i < mi->dfps_hfp_count; i += 2) {
+		if (mode->timing.refresh_rate == mi->dfps_hfp[i]) {
+			mode->timing.h_front_porch = mi->dfps_hfp[i + 1];
+			break;
+		}
+	}
+
+	return found;
+}
+
+bool dsi_panel_mi_has_dfps_hfp(struct dsi_panel *panel, u32 fps)
 {
 	struct dsi_panel_mi *mi = &panel->mi;
 	int i;
 
-	for (i = 0; i < mi->dfps_vfp_count; i += 2)
-		if (mode->timing.refresh_rate == mi->dfps_vfp[i])
-			mode->timing.v_front_porch = mi->dfps_vfp[i + 1];
+	for (i = 0; i < mi->dfps_hfp_count; i += 2)
+		if (fps == mi->dfps_hfp[i])
+			return true;
+
+	return false;
 }

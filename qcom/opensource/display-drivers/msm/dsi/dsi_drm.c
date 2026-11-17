@@ -1321,9 +1321,9 @@ int dsi_conn_post_kickoff(struct drm_connector *connector,
 	display = c_bridge->display;
 	dyn_clk_caps = &(display->panel->dyn_clk_caps);
 
-	pf_time_in_us = sde_encoder_get_programmed_fetch_time(encoder);
-
 	if (adj_mode.dsi_mode_flags & DSI_MODE_FLAG_VRR) {
+		pf_time_in_us = max(sde_encoder_get_programmed_fetch_time(encoder),
+				display->panel->mi.dfps_min_latch_delay_us);
 		m_ctrl = &display->ctrl[display->clk_master_idx];
 		ctrl_version = m_ctrl->ctrl->version;
 		rc = dsi_ctrl_timing_db_update(m_ctrl->ctrl, false, pf_time_in_us);
