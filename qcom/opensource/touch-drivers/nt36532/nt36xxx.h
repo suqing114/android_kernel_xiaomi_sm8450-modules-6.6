@@ -27,7 +27,7 @@
 #include <linux/version.h>
 #include <linux/power_supply.h>
 
-#include <xiaomi/xiaomi_touch.h>
+#include <xiaomi_touch.h>
 
 #include <linux/soc/qcom/panel_event_notifier.h>
 
@@ -199,11 +199,9 @@ struct nvt_ts_data {
 	uint8_t max_button_num;
 	uint32_t int_trigger_type;
 	int32_t irq_gpio;
-	uint32_t irq_flags;
 	int32_t lcd_id_gpio;
 	int32_t lcd_id_value;
 	int32_t reset_gpio;
-	uint32_t reset_flags;
 	struct mutex transition_lock;
 	struct mutex lock;
 	struct mutex irq_lock;

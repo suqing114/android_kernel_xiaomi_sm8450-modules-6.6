@@ -252,6 +252,7 @@ def define_waipio(t,v):
         registry = touch_driver_modules,
         modules = [
             "goodix_ts",
+            "nt36532_touch",
             "qts",
         ],
         config_options = [

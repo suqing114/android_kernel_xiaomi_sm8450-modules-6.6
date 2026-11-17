@@ -21,6 +21,7 @@
 #include <linux/irq.h>
 #include <linux/gpio.h>
 #include <linux/proc_fs.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/input/mt.h>
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
@@ -29,6 +30,7 @@
 #include "nt36xxx.h"
 
 #include <drm/drm_panel.h>
+#include <linux/dsi_panel_touch.h>
 #include <linux/soc/qcom/panel_event_notifier.h>
 
 #if NVT_TOUCH_ESD_PROTECT
@@ -82,11 +84,9 @@ static void release_touch_event(void);
 static void release_pen_event(void);
 static void nvt_all_para_recovery(void);
 
-extern void dsi_panel_doubleclick_enable(bool on);
-
 static void nvt_panel_doubleclick_enable(struct nvt_ts_data *nvt, bool on)
 {
-	dsi_panel_doubleclick_enable(on);
+	dsi_panel_set_touch_gesture(active_panel, on);
 }
 
 static void nvt_wait_for_transition(struct nvt_ts_data *nvt)
@@ -1410,10 +1410,10 @@ static int32_t nvt_parse_dt(struct device *dev)
 	int32_t ret = 0;
 
 #if NVT_TOUCH_SUPPORT_HW_RST
-	ts->reset_gpio = of_get_named_gpio_flags(np, "novatek,reset-gpio", 0, &ts->reset_flags);
+	ts->reset_gpio = of_get_named_gpio(np, "novatek,reset-gpio", 0);
 	NVT_LOG("novatek,reset-gpio=%d\n", ts->reset_gpio);
 #endif
-	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
+	ts->irq_gpio = of_get_named_gpio(np, "novatek,irq-gpio", 0);
 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
 
 	ts->pen_support = of_property_read_bool(np, "novatek,pen-support");
@@ -3332,11 +3332,11 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_remove(struct spi_device *client)
+static void nvt_ts_remove(struct spi_device *client)
 {
 	NVT_LOG("Removing driver...\n");
 	if (!ts)
-		return 0;
+		return;
 
 	WRITE_ONCE(ts->teardown_in_progress, true);
 	bTouchIsAwake = 0;
@@ -3394,7 +3394,7 @@ static int32_t nvt_ts_remove(struct spi_device *client)
 	kfree(ts);
 	ts = NULL;
 
-	return 0;
+	return;
 }
 
 static void nvt_ts_shutdown(struct spi_device *client)

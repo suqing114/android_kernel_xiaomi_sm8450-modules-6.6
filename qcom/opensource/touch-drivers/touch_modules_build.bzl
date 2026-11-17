@@ -1,12 +1,13 @@
 load("//build/kernel/kleaf:kernel.bzl", "ddk_module", "ddk_submodule", "kernel_module_group")
 load("//build/bazel_common_rules/dist:dist.bzl", "copy_to_dist_dir")
 
-def _register_module_to_map(module_map, name, path, config_option, srcs, deps):
+def _register_module_to_map(module_map, name, path, config_option, srcs, deps, external_deps):
     module = struct(
         name = name,
         path = path,
         srcs = srcs,
         deps = deps,
+        external_deps = external_deps,
         config_option = config_option,
     )
 
@@ -32,8 +33,8 @@ def _get_kernel_build_module_srcs(module, options, formatter):
 def touch_module_entry(hdrs = []):
     module_map = {}
 
-    def register(name, path = None, config_option = [], srcs = [], config_srcs = None, deps = None):
-        _register_module_to_map(module_map, name, path, config_option, srcs, deps)
+    def register(name, path = None, config_option = [], srcs = [], config_srcs = None, deps = None, external_deps = []):
+        _register_module_to_map(module_map, name, path, config_option, srcs, deps, external_deps)
 
     return struct(
         register = register,
@@ -69,7 +70,7 @@ def define_target_variant_modules(target, variant, registry, modules, config_opt
             srcs = module_srcs,
             out = "{}.ko".format(module.name),
             kernel_build = kernel_build_label,
-            deps = deps + module_dep + registry.hdrs,
+            deps = deps + module_dep + registry.hdrs + [formatter(dep) for dep in module.external_deps],
             local_defines = options.keys(),
         )
 

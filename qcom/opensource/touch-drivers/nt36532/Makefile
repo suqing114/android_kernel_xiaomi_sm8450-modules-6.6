@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-ccflags-y += -I$(srctree)/drivers/input/touchscreen
+ccflags-y += -I$(srctree)/drivers/input/touchscreen/xiaomi
 
 obj-$(CONFIG_TOUCHSCREEN_NT36532_SPI) += nt36532_touch.o
 

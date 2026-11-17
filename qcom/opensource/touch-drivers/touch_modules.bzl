@@ -196,3 +196,18 @@ module_entry(
 	    "glink_comm"
     ]
 )
+
+module_entry(
+    name = "nt36532_touch",
+    config_option = "CONFIG_TOUCHSCREEN_NT36532_SPI",
+    srcs = [
+        "nt36532/nt36xxx.c",
+        "nt36532/nt36xxx_fw_update.c",
+        "nt36532/nt36xxx_ext_proc.c",
+        "nt36532/nt36xxx_mp_ctrlram.c",
+    ],
+    external_deps = [
+        "//vendor/xiaomi/sm8450-modules/qcom/opensource/display-drivers:linux_includes",
+        "//vendor/xiaomi/sm8450-modules/qcom/opensource/display-drivers:%b_display_drivers",
+    ],
+)
