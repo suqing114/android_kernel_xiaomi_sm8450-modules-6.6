@@ -12,6 +12,7 @@
 #include <linux/bitops.h>
 #include <linux/errno.h>
 #include <linux/backlight.h>
+#include <linux/notifier.h>
 #include <drm/drm_panel.h>
 #include <drm/msm_drm.h>
 #include <drm/msm_drm_pp.h>
@@ -245,6 +246,10 @@ struct dsi_panel {
 	u32 num_display_modes;
 
 	struct dsi_regulator_info power_info;
+	struct dsi_regulator_info touch_power_info;
+	struct notifier_block touch_reboot;
+	bool touch_gesture_enabled;
+	bool touch_shutdown;
 	struct dsi_backlight_config bl_config;
 	struct dsi_panel_reset_config reset_config;
 	struct dsi_pinctrl_info pinctrl;
