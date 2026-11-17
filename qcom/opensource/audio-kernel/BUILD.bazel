@@ -78,6 +78,11 @@ config_setting(
 )
 
 config_setting(
+    name = "product_liuqin",
+    flag_values = {":target_product": "liuqin"},
+)
+
+config_setting(
     name = "product_yudi",
     flag_values = {":target_product": "yudi"},
 )

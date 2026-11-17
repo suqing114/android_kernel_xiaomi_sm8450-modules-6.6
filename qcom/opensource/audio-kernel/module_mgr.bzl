@@ -86,6 +86,7 @@ def _define_target_modules(target, variant, registry, modules, product = None, c
                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_diting": ["CONFIG_TARGET_PRODUCT_DITING"],
                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_mondrian": ["CONFIG_TARGET_PRODUCT_MONDRIAN"],
                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_marble": ["CONFIG_TARGET_PRODUCT_MARBLE"],
+                "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_liuqin": ["CONFIG_TARGET_PRODUCT_LIUQIN"],
                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_yudi": ["CONFIG_TARGET_PRODUCT_YUDI"],
                 "//vendor/xiaomi/sm8450-modules/qcom/opensource/audio-kernel:product_garnet": ["CONFIG_TARGET_PRODUCT_GARNET"],
                 "//conditions:default": [],

@@ -403,6 +403,14 @@ SND_SOC_DAILINK_DEFS(tert_tdm_rx_0,
 					COMP_CODEC("aw882xx_smartpa.15-0034",
 						   "aw882xx-aif-f-34")),
 		     DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-soc-dummy")));
+#elif defined(CONFIG_TARGET_PRODUCT_LIUQIN)
+SND_SOC_DAILINK_DEFS(
+	tert_tdm_rx_0, DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
+	DAILINK_COMP_ARRAY(COMP_CODEC("cs35l41.15-0040", "cs35l41.15-0040"),
+			   COMP_CODEC("cs35l41.15-0043", "cs35l41.15-0043"),
+			   COMP_CODEC("cs35l41.17-0040", "cs35l41.17-0040"),
+			   COMP_CODEC("cs35l41.17-0041", "cs35l41.17-0041")),
+	DAILINK_COMP_ARRAY(COMP_PLATFORM("snd-soc-dummy")));
 #elif defined(CONFIG_TARGET_PRODUCT_YUDI)
 SND_SOC_DAILINK_DEFS(
 	tert_tdm_rx_0, DAILINK_COMP_ARRAY(COMP_CPU("snd-soc-dummy-dai")),
