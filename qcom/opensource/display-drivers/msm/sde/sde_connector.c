@@ -1272,6 +1272,8 @@ int sde_connector_clk_ctrl(struct drm_connector *connector, bool enable)
 	return rc;
 }
 
+static void sde_connector_unregister_esd_irq(struct sde_connector *c_conn);
+
 void sde_connector_destroy(struct drm_connector *connector)
 {
 	struct sde_connector *c_conn;
@@ -1282,6 +1284,8 @@ void sde_connector_destroy(struct drm_connector *connector)
 	}
 
 	c_conn = to_sde_connector(connector);
+
+	sde_connector_unregister_esd_irq(c_conn);
 
 	/* cancel if any pending esd work */
 	sde_connector_schedule_status_work(connector, false);
@@ -2867,6 +2871,11 @@ static irqreturn_t sde_connector_esd_err_irq(int irq, void *data)
 		mutex_unlock(&panel->panel_lock);
 		return IRQ_HANDLED;
 	}
+	/* Both error lines can assert for the same panel fault. */
+	if (atomic_xchg(&panel->esd_recovery_pending, 1)) {
+		mutex_unlock(&panel->panel_lock);
+		return IRQ_HANDLED;
+	}
 	mutex_unlock(&panel->panel_lock);
 
 	SDE_ERROR("%s panel error flag raised\n", display->display_type);
@@ -2885,28 +2894,63 @@ static irqreturn_t sde_connector_esd_err_irq(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static void sde_connector_register_esd_irq(struct sde_connector *c_conn)
+static void sde_connector_unregister_esd_irq(struct sde_connector *c_conn)
 {
 	struct dsi_display *display = c_conn->display;
 	struct dsi_panel *panel;
-	int rc;
+	int irqs[2] = { 0 };
+	int i;
 
 	if (c_conn->connector_type != DRM_MODE_CONNECTOR_DSI || !display ||
 	    !display->panel)
 		return;
 
 	panel = display->panel;
-	if (!panel->mi.esd_irq)
+	mutex_lock(&panel->panel_lock);
+	dsi_panel_mi_esd_irq_ctrl(panel, false);
+	for (i = 0; i < ARRAY_SIZE(panel->mi.esd_irqs); i++) {
+		struct dsi_panel_mi_esd_irq *esd = &panel->mi.esd_irqs[i];
+
+		if (!esd->registered)
+			continue;
+		irqs[i] = esd->irq;
+		esd->registered = false;
+	}
+	mutex_unlock(&panel->panel_lock);
+
+	/* IRQ threads take panel_lock, so drain them after dropping it. */
+	for (i = 0; i < ARRAY_SIZE(irqs); i++)
+		if (irqs[i])
+			devm_free_irq(c_conn->base.dev->dev, irqs[i], c_conn);
+}
+
+static void sde_connector_register_esd_irq(struct sde_connector *c_conn)
+{
+	struct dsi_display *display = c_conn->display;
+	struct dsi_panel *panel;
+	int i, rc;
+
+	if (c_conn->connector_type != DRM_MODE_CONNECTOR_DSI || !display ||
+	    !display->panel)
 		return;
 
-	irq_set_status_flags(panel->mi.esd_irq, IRQ_NOAUTOEN);
-	rc = devm_request_threaded_irq(c_conn->base.dev->dev, panel->mi.esd_irq,
-			NULL, sde_connector_esd_err_irq,
-			panel->mi.esd_irq_flags | IRQF_ONESHOT,
-			"esd_err_irq", c_conn);
-	if (rc) {
-		SDE_ERROR("failed to request esd irq, rc=%d\n", rc);
-		panel->mi.esd_irq = 0;
+	panel = display->panel;
+	for (i = 0; i < ARRAY_SIZE(panel->mi.esd_irqs); i++) {
+		struct dsi_panel_mi_esd_irq *esd = &panel->mi.esd_irqs[i];
+
+		if (!esd->irq)
+			continue;
+
+		rc = devm_request_threaded_irq(c_conn->base.dev->dev, esd->irq,
+				NULL, sde_connector_esd_err_irq,
+				esd->flags | IRQF_ONESHOT | IRQF_NO_AUTOEN,
+				"esd_err_irq", c_conn);
+		if (rc) {
+			SDE_ERROR("failed to request esd irq %d, rc=%d\n", esd->irq, rc);
+			sde_connector_unregister_esd_irq(c_conn);
+			return;
+		}
+		esd->registered = true;
 	}
 }
 

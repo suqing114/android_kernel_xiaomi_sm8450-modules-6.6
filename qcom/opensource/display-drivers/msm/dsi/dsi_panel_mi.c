@@ -114,39 +114,50 @@ static void dsi_panel_mi_parse_lhbm(struct dsi_panel *panel)
 
 static void dsi_panel_mi_parse_esd(struct dsi_panel *panel)
 {
+	static const char * const properties[] = {
+		"mi,esd-err-irq-gpio",
+		"mi,esd-err-irq-gpio-second",
+	};
 	struct dsi_parser_utils *utils = &panel->utils;
 	struct dsi_panel_mi *mi = &panel->mi;
 	struct of_phandle_args args;
-	u32 flags = 0;
-	int gpio, rc;
+	int i, gpio, irq, rc;
 
-	gpio = of_get_named_gpio(utils->data, "mi,esd-err-irq-gpio", 0);
-	if (!gpio_is_valid(gpio))
-		return;
-
-	if (!of_parse_phandle_with_args(utils->data, "mi,esd-err-irq-gpio",
-			"#gpio-cells", 0, &args)) {
-		if (args.args_count > 1)
-			flags = args.args[1];
-		of_node_put(args.np);
-	}
-
-	rc = devm_gpio_request_one(panel->parent, gpio, GPIOF_IN,
-			"esd_err_irq_gpio");
-	if (rc) {
-		DSI_ERR("[%s] failed to request esd gpio %d, rc=%d\n",
-				panel->name, gpio, rc);
-		return;
-	}
-
-	rc = gpio_to_irq(gpio);
-	if (rc < 0)
-		return;
-
-	mi->esd_irq = rc;
-	mi->esd_irq_flags = flags;
 	mi->esd_ignore_in_doze = utils->read_bool(utils->data,
 			"mi,panel-ignore-esd-in-aod");
+	for (i = 0; i < ARRAY_SIZE(mi->esd_irqs); i++) {
+		struct dsi_panel_mi_esd_irq *esd = &mi->esd_irqs[i];
+		u32 flags = 0;
+
+		gpio = of_get_named_gpio(utils->data, properties[i], 0);
+		if (!gpio_is_valid(gpio))
+			continue;
+
+		irq = gpio_to_irq(gpio);
+		if (irq <= 0) {
+			DSI_ERR("[%s] failed to map esd gpio %d, rc=%d\n",
+					panel->name, gpio, irq);
+			continue;
+		}
+
+		if (!of_parse_phandle_with_args(utils->data, properties[i],
+				"#gpio-cells", 0, &args)) {
+			if (args.args_count > 1)
+				flags = args.args[1];
+			of_node_put(args.np);
+		}
+
+		rc = devm_gpio_request_one(panel->parent, gpio, GPIOF_IN,
+				properties[i]);
+		if (rc) {
+			DSI_ERR("[%s] failed to request esd gpio %d, rc=%d\n",
+					panel->name, gpio, rc);
+			continue;
+		}
+
+		esd->irq = irq;
+		esd->flags = flags;
+	}
 }
 
 static void dsi_panel_mi_update_gamma(struct dsi_panel *panel);
@@ -678,19 +689,27 @@ int dsi_panel_mi_set_lhbm(struct dsi_panel *panel, u32 nits)
 void dsi_panel_mi_esd_irq_ctrl(struct dsi_panel *panel, bool enable)
 {
 	struct dsi_panel_mi *mi = &panel->mi;
+	int i, rc;
 
-	if (!mi->esd_irq || mi->esd_irq_enabled == enable)
-		return;
+	for (i = 0; i < ARRAY_SIZE(mi->esd_irqs); i++) {
+		struct dsi_panel_mi_esd_irq *esd = &mi->esd_irqs[i];
 
-	if (enable) {
-		enable_irq_wake(mi->esd_irq);
-		enable_irq(mi->esd_irq);
-	} else {
-		disable_irq_wake(mi->esd_irq);
-		disable_irq_nosync(mi->esd_irq);
+		if (!esd->registered || esd->enabled == enable)
+			continue;
+
+		if (enable) {
+			rc = enable_irq_wake(esd->irq);
+			esd->wake_enabled = !rc;
+			enable_irq(esd->irq);
+		} else {
+			if (esd->wake_enabled) {
+				disable_irq_wake(esd->irq);
+				esd->wake_enabled = false;
+			}
+			disable_irq_nosync(esd->irq);
+		}
+		esd->enabled = enable;
 	}
-
-	mi->esd_irq_enabled = enable;
 }
 
 enum dsi_cmd_set_type dsi_panel_mi_timing_switch_type(struct dsi_panel *panel)

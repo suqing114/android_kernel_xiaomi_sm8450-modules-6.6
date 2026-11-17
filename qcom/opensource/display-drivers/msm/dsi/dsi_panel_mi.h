@@ -23,6 +23,14 @@ enum dsi_panel_mi_doze {
 	DSI_PANEL_MI_DOZE_HBM,
 };
 
+struct dsi_panel_mi_esd_irq {
+	int irq;
+	u32 flags;
+	bool registered;
+	bool enabled;
+	bool wake_enabled;
+};
+
 /**
  * struct dsi_panel_mi - Xiaomi specific panel state
  * @hbm_reg53:    The upper half of the backlight range is sent in HBM mode,
@@ -46,9 +54,7 @@ enum dsi_panel_mi_doze {
  * @lhbm_nits:    Active local HBM brightness, 0 if off.
  * @lhbm_white:   Calibrated white gamma (register 0xD0).
  * @lhbm_white_valid: @lhbm_white was provided by the bootloader.
- * @esd_irq:      Interrupt of the panel error flag, 0 if not available.
- * @esd_irq_flags: Trigger flags of @esd_irq.
- * @esd_irq_enabled: @esd_irq is enabled.
+ * @esd_irqs:     Panel error lines; IRQ 0 means the line is unavailable.
  * @esd_ignore_in_doze: Ignore panel errors while in doze.
  * @dbv_skip:     Range of DBVs the panel can't display, mapped to the DBV below.
  * @bl_sync_threshold: DBVs above this need the BL sync commands, 0 if unused.
@@ -101,9 +107,7 @@ struct dsi_panel_mi {
 	u8 lhbm_white[6];
 	bool lhbm_white_valid;
 
-	int esd_irq;
-	u32 esd_irq_flags;
-	bool esd_irq_enabled;
+	struct dsi_panel_mi_esd_irq esd_irqs[2];
 	bool esd_ignore_in_doze;
 
 	u32 dbv_skip[2];
