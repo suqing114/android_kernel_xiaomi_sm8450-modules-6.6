@@ -154,6 +154,7 @@ struct dsi_backlight_config {
 	/* WLED params */
 	struct led_trigger *wled;
 	struct backlight_device *raw_bd;
+	bool black_frame_cleared;
 
 	/* DCS params */
 	bool lp_mode;

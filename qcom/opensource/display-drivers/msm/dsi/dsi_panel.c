@@ -706,6 +706,35 @@ error:
 	return rc;
 }
 
+static int dsi_panel_update_wled_backlight(struct dsi_panel *panel, u32 bl_lvl)
+{
+	struct dsi_backlight_config *bl = &panel->bl_config;
+	const struct dsi_panel_cmd_set *sets;
+	int rc;
+
+	if (!panel->cur_mode || !panel->cur_mode->priv_info)
+		return backlight_device_set_brightness(bl->raw_bd, bl_lvl);
+
+	sets = panel->cur_mode->priv_info->cmd_sets;
+	if (!sets[DSI_CMD_SET_MI_INSERT_BLACK].count ||
+	    !sets[DSI_CMD_SET_MI_EXIT_BLACK].count)
+		return backlight_device_set_brightness(bl->raw_bd, bl_lvl);
+
+	if (!bl_lvl) {
+		bl->black_frame_cleared = false;
+		dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_MI_INSERT_BLACK);
+		/* Let the panel go black before disabling the backlight. */
+		usleep_range(6000, 6010);
+	}
+
+	rc = backlight_device_set_brightness(bl->raw_bd, bl_lvl);
+	if (!rc && bl_lvl && !bl->black_frame_cleared)
+		bl->black_frame_cleared =
+			!dsi_panel_tx_cmd_set(panel, DSI_CMD_SET_MI_EXIT_BLACK);
+
+	return rc;
+}
+
 int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 {
 	int rc = 0;
@@ -717,7 +746,7 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 	DSI_DEBUG("backlight type:%d lvl:%d\n", bl->type, bl_lvl);
 	switch (bl->type) {
 	case DSI_BACKLIGHT_WLED:
-		rc = backlight_device_set_brightness(bl->raw_bd, bl_lvl);
+		rc = dsi_panel_update_wled_backlight(panel, bl_lvl);
 		break;
 	case DSI_BACKLIGHT_DCS:
 		rc = dsi_panel_update_backlight(panel, bl_lvl);
@@ -1987,6 +2016,8 @@ const char *cmd_set_prop_map[DSI_CMD_SET_MAX] = {
 	"mi,mdss-dsi-fps-60-gamma-command",
 	"mi,mdss-dsi-fps-90-gamma-command",
 	"mi,mdss-dsi-fps-120-gamma-command",
+	"mi,mdss-dsi-insert-black-screen-command",
+	"mi,mdss-dsi-disable-insert-black-command",
 };
 
 const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
@@ -2036,6 +2067,8 @@ const char *cmd_set_state_map[DSI_CMD_SET_MAX] = {
 	"mi,mdss-dsi-fps-60-gamma-command-state",
 	"mi,mdss-dsi-fps-90-gamma-command-state",
 	"mi,mdss-dsi-fps-120-gamma-command-state",
+	"mi,mdss-dsi-insert-black-screen-command-state",
+	"mi,mdss-dsi-disable-insert-black-command-state",
 };
 
 int dsi_panel_get_cmd_pkt_count(const char *data, u32 length, u32 *cnt)
@@ -5179,6 +5212,7 @@ int dsi_panel_disable(struct dsi_panel *panel)
 	}
 	panel->panel_initialized = false;
 	panel->power_mode = SDE_MODE_DPMS_OFF;
+	panel->bl_config.black_frame_cleared = false;
 
 	mutex_unlock(&panel->panel_lock);
 	return rc;
