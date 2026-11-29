@@ -16,6 +16,7 @@
  *
  */
 #include <linux/kernel.h>
+#include <linux/kobject.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
@@ -1276,26 +1277,41 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 	}
 }
 
-/*******************************************************
-Description:
-	pen gesture key report function
-	feature: off screen shorthand
-return:
-	n.a.
-*******************************************************/
 void nvt_ts_pen_gesture_report(uint8_t pen_gesture_id)
 {
+	struct input_dev *pen = ts->pen_input_dev;
+	char *envp[] = { "NVT_PEN_GESTURE=single_tap", NULL };
+
 	NVT_LOG("pen_gesture_id = %d\n", pen_gesture_id);
 
-	if (pen_gesture_id == PEN_GESTURE_ONE_CLICK &&
-	    READ_ONCE(ts->pen_shorthand_enabled) &&
-	    READ_ONCE(ts->pen_bluetooth_connect) &&
-	    (READ_ONCE(ts->gesture_command) & BIT(1))) {
-		input_report_key(ts->input_dev, KEY_WAKEUP, 1);
-		input_sync(ts->input_dev);
-		input_report_key(ts->input_dev, KEY_WAKEUP, 0);
-		input_sync(ts->input_dev);
-	}
+	if (pen_gesture_id != PEN_GESTURE_ONE_CLICK ||
+	    !READ_ONCE(ts->pen_shorthand_enabled) ||
+	    !READ_ONCE(ts->pen_bluetooth_connect) ||
+	    !(READ_ONCE(ts->gesture_command) & BIT(1)))
+		return;
+
+	/* The stock off-screen tap uses fixed coordinates and releases at distance 1. */
+	input_report_abs(pen, ABS_X, 1);
+	input_report_abs(pen, ABS_Y, 1);
+	input_report_abs(pen, ABS_PRESSURE, 1);
+	input_report_key(pen, BTN_TOUCH, 1);
+	input_report_abs(pen, ABS_TILT_X, 1);
+	input_report_abs(pen, ABS_TILT_Y, 1);
+	input_report_abs(pen, ABS_DISTANCE, 0);
+	input_report_key(pen, BTN_TOOL_PEN, 1);
+	input_sync(pen);
+
+	input_report_abs(pen, ABS_X, 0);
+	input_report_abs(pen, ABS_Y, 0);
+	input_report_abs(pen, ABS_PRESSURE, 0);
+	input_report_abs(pen, ABS_TILT_X, 0);
+	input_report_abs(pen, ABS_TILT_Y, 0);
+	input_report_abs(pen, ABS_DISTANCE, 1);
+	input_report_key(pen, BTN_TOUCH, 0);
+	input_report_key(pen, BTN_TOOL_PEN, 0);
+	input_sync(pen);
+
+	kobject_uevent_env(&ts->client->dev.kobj, KOBJ_CHANGE, envp);
 }
 #endif
 
